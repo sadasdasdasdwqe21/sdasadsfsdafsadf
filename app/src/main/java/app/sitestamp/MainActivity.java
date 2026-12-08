@@ -72,7 +72,8 @@ public final class MainActivity extends ComponentActivity
     private PreviewView previewView;
     private StampOverlayView overlay;
     private View curtain;
-    private IconView flashIcon, timerIcon, gridIcon, pinIcon, settingsIcon, switchIcon;
+    private IconView flashIcon, timerIcon, gridIcon, galleryIcon, pinIcon, settingsIcon,
+            switchIcon;
     private TextView chip, modePhoto, modeVideo, recLabel, zoomLabel, countdown;
     private LinearLayout messagePanel;
     private TextView messageText, messageButton;
@@ -204,6 +205,8 @@ public final class MainActivity extends ComponentActivity
         gridIcon = icon(IconView.GRID, top, icon);
         View spacer = new View(this);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        galleryIcon = icon(IconView.GALLERY, top, icon);
+        galleryIcon.setContentDescription("Add a stamp to photos from the gallery");
         pinIcon = icon(IconView.PIN, top, icon);
         settingsIcon = icon(IconView.SETTINGS, top, icon);
         int side = Ui.dp(this, 6);
@@ -394,6 +397,13 @@ public final class MainActivity extends ComponentActivity
             public void onClick(View v) {
                 if (rig.isRecording()) return;
                 startActivity(new Intent(MainActivity.this, ProjectsActivity.class));
+            }
+        });
+        galleryIcon.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (rig.isRecording()) return;
+                startActivity(new Intent(MainActivity.this, StampPhotosActivity.class));
             }
         });
         settingsIcon.setOnClickListener(new View.OnClickListener() {
@@ -652,6 +662,8 @@ public final class MainActivity extends ComponentActivity
         overlay.setShowGrid(grid);
         boolean rec = rig != null && rig.isRecording();
         pinIcon.setEnabled(!rec);
+        galleryIcon.setEnabled(!rec);
+        galleryIcon.invalidate();
         settingsIcon.setEnabled(!rec);
         switchIcon.setEnabled(!rec && canSwitch);
         pinIcon.invalidate();
@@ -677,7 +689,7 @@ public final class MainActivity extends ComponentActivity
         deviceDegrees = degrees;
         rig.setDeviceRotation(surfaceFor(degrees));
         float turn = degrees == 270 ? 90 : -degrees;
-        View[] turning = {flashIcon, timerIcon, gridIcon, pinIcon, settingsIcon, switchIcon,
+        View[] turning = {flashIcon, timerIcon, gridIcon, galleryIcon, pinIcon, settingsIcon, switchIcon,
                 thumb, countdown, zoomLabel};
         for (View v : turning) v.animate().rotation(turn).setDuration(180).start();
         refreshStamp();

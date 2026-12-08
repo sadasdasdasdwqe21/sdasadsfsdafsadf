@@ -11,6 +11,15 @@
     <!-- Sound in videos. Asked for the first time a video is recorded with sound on. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- To add the stamp to photos already in the gallery. Asked for the first time that
+         screen is opened. The location one lets the app read where each photo was taken,
+         which is how it finds the project; Android hides it from apps without this. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+
     <!-- Only to look up the street address for the stamp. Site detection works without it. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -43,6 +52,24 @@
             android:exported="false"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".StampPhotosActivity"
+            android:exported="true"
+            android:label="Add SiteStamp"
+            android:screenOrientation="portrait">
+            <!-- Lets photos be sent here from the gallery's Share button. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".SettingsActivity"

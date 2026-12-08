@@ -15,6 +15,7 @@ public final class Tests {
         matching();
         names();
         stampLines();
+        photoInfo();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -34,6 +35,33 @@ public final class Tests {
 
     private static void eq(String got, String want, String what) {
         ok(want.equals(got), what + " got [" + got + "] want [" + want + "]");
+    }
+
+    private static void photoInfo() {
+        TimeZone dar = TimeZone.getTimeZone("Africa/Dar_es_Salaam");
+        // 15:03:22 in Dar es Salaam is 12:03:22 UTC.
+        long want = 1794312202000L;
+        ok(PhotoInfo.exifTime("2026:11:10 15:03:22", null, dar) == want, "camera date, phone zone");
+        ok(PhotoInfo.exifTime("2026:11:10 15:03:22", "+03:00", TimeZone.getTimeZone("UTC")) == want,
+                "camera date with its own offset");
+        ok(PhotoInfo.exifTime("2026:11:10 12:03:22", "+00:00", dar) == want, "offset beats phone zone");
+        ok(PhotoInfo.exifTime("2026:11:10 15:03:22\u0000", null, dar) == want, "trailing junk ignored");
+        ok(PhotoInfo.exifTime("2026:11:10 15:03:22", "junk", dar) == want, "bad offset falls back");
+        ok(PhotoInfo.exifTime(null, null, dar) == -1, "no date");
+        ok(PhotoInfo.exifTime("0000:00:00 00:00:00", null, dar) == -1, "empty camera date");
+        ok(PhotoInfo.exifTime("2026:13:45 99:00:00", null, dar) == -1, "impossible date");
+        ok(PhotoInfo.exifTime("2026-11", null, dar) == -1, "short text");
+
+        ok(PhotoInfo.usablePosition(new double[] {-2.5164, 32.9175}), "real position");
+        ok(!PhotoInfo.usablePosition(new double[] {0, 0}), "zero position is empty");
+        ok(!PhotoInfo.usablePosition(null), "no position");
+        ok(!PhotoInfo.usablePosition(new double[] {95, 10}), "impossible position");
+        ok(!PhotoInfo.usablePosition(new double[] {Double.NaN, 10}), "nan position");
+
+        ok(PhotoInfo.sampleFor(4000, 3000) == 1, "12 MP kept whole");
+        ok(PhotoInfo.sampleFor(8160, 6120) == 1, "50 MP kept whole");
+        ok(PhotoInfo.sampleFor(16320, 12240) == 2, "200 MP halved");
+        ok(PhotoInfo.sampleFor(0, 100) == 1, "bad size");
     }
 
     private static void distance() {

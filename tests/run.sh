@@ -7,5 +7,5 @@ cd "$(dirname "$0")/.."
 SRC=app/src/main/java/app/sitestamp
 OUT=$(mktemp -d)
 javac -proc:none -d "$OUT" $SRC/Project.java $SRC/Geo.java $SRC/SiteMatcher.java \
-    $SRC/Names.java $SRC/StampText.java tests/app/sitestamp/*.java
+    $SRC/Names.java $SRC/StampText.java $SRC/PhotoInfo.java tests/app/sitestamp/*.java
 java -cp "$OUT" app.sitestamp.Tests

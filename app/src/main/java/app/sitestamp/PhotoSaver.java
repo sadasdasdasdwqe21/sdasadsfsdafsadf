@@ -41,8 +41,14 @@ final class PhotoSaver {
     private static final AtomicInteger COUNTER = new AtomicInteger();
 
     static final class Request {
-        /** The camera's JPEG, or null when {@link #bitmap} is given instead. */
+        /** The encoded picture (JPEG or HEIC), or null when {@link #bitmap} is given instead. */
         byte[] jpeg;
+        /** For very large pictures: start shrunk by this halving step. */
+        int startSample = 1;
+        /** The stored picture is mirrored left to right and must be flipped back first. */
+        boolean flip;
+        /** The source photo's details, for copying camera settings across. Can be null. */
+        ExifInterface original;
         Bitmap bitmap;
         /** Degrees to turn the picture clockwise so it stands upright. */
         int rotation;
@@ -55,17 +61,31 @@ final class PhotoSaver {
         long timeMs;
     }
 
+    /** Camera settings carried over from a gallery photo to its stamped copy. */
+    private static final String[] COPIED_TAGS = {
+        ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_EXPOSURE_TIME,
+        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, ExifInterface.TAG_FOCAL_LENGTH,
+        ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+        ExifInterface.TAG_WHITE_BALANCE, ExifInterface.TAG_FLASH, ExifInterface.TAG_ARTIST,
+        ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+    };
+
     static String relativePath(Project p) {
         return Environment.DIRECTORY_DCIM + "/" + ALBUM + "/" + Names.folder(p);
     }
 
     static Uri save(Context context, Request r) throws IOException {
-        Bitmap out;
-        try {
-            out = render(r, 1);
-        } catch (OutOfMemoryError e) {
-            // Not enough memory for the full picture: keep the shot at half size.
-            out = render(r, 2);
+        Bitmap out = null;
+        int sample = Math.max(1, r.startSample);
+        for (int attempt = 0; out == null; attempt++) {
+            try {
+                out = render(r, sample);
+            } catch (OutOfMemoryError e) {
+                // Not enough memory for this size: keep the shot at half size.
+                if (r.bitmap != null || attempt >= 2) throw e;
+                sample *= 2;
+            }
         }
         File tmp = new File(context.getCacheDir(),
                 "shot_" + System.currentTimeMillis() + "_" + COUNTER.incrementAndGet() + ".jpg");
@@ -142,7 +162,7 @@ final class PhotoSaver {
         boolean whole = crop.width() == src.getWidth() && crop.height() == src.getHeight();
         StampRenderer renderer = new StampRenderer();
 
-        if (rot == 0 && whole && src.isMutable()) {
+        if (rot == 0 && whole && !r.flip && src.isMutable()) {
             renderer.draw(new Canvas(src), src.getWidth(), src.getHeight(), null, 0, false,
                     r.lines, r.style);
             return src;
@@ -155,6 +175,10 @@ final class PhotoSaver {
         Canvas canvas = new Canvas(out);
         Matrix m = new Matrix();
         m.postTranslate(-crop.left, -crop.top);
+        if (r.flip) {
+            m.postScale(-1, 1);
+            m.postTranslate(cw, 0);
+        }
         m.postRotate(rot);
         if (rot == 90) {
             m.postTranslate(ch, 0);
@@ -172,13 +196,24 @@ final class PhotoSaver {
     private static void writeDetails(File file, Request r) {
         try {
             ExifInterface ex = new ExifInterface(file.getAbsolutePath());
+            boolean hasCamera = false;
+            if (r.original != null) {
+                for (String tag : COPIED_TAGS) {
+                    String v = r.original.getAttribute(tag);
+                    if (v != null && !v.trim().isEmpty()) ex.setAttribute(tag, v);
+                }
+                String make = r.original.getAttribute(ExifInterface.TAG_MAKE);
+                hasCamera = make != null && !make.trim().isEmpty();
+            }
             SimpleDateFormat f = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US);
             String when = f.format(new Date(r.timeMs));
             ex.setAttribute(ExifInterface.TAG_DATETIME, when);
             ex.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, when);
             ex.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, when);
-            ex.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER);
-            ex.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL);
+            if (!hasCamera) {
+                ex.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER);
+                ex.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL);
+            }
             ex.setAttribute(ExifInterface.TAG_SOFTWARE, "SiteStamp");
             if (r.project != null && !StampText.blank(r.project.name)) {
                 ex.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, r.project.name.trim());

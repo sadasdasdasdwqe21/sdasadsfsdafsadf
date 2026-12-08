@@ -20,6 +20,10 @@ Tap the pill to choose the project by hand for now, for example indoors where GP
 
 **Where pictures go.** `DCIM/SiteStamp/<project name>/`, one folder per project, with file names like `ZONAL OFFICE_20261110_150322.jpg`. Pictures taken away from every site go in `Other`. Each photo also carries its position, time and project name in its hidden details (EXIF).
 
+**Stamp photos you already have** (picture icon at the top of the camera screen, or Share > Add SiteStamp from the gallery). Pick photos from the grid, then check the list: each photo gets the project whose circle its saved GPS position falls in, and the date and time it was taken. Tap "Project name on the stamp" to set one project for all of them, or tap a single photo to change just that one. Stamped copies go to `DCIM/SiteStamp/<project name>/`; the original photos are not changed.
+
+This screen reads the gallery itself rather than through Android's photo picker, because the picker removes the GPS position from photos. It asks for access to photos and to the location saved in them. Photos with no position can still be stamped with a project you choose, and can optionally show that site's position.
+
 **Settings** (sliders icon), with a sample picture at the top that changes as you choose:
 
 - Position: nine places (each corner, the middle of each side, and the centre), plus how far the stamp sits from the edge.
@@ -39,5 +43,6 @@ Tap the pill to choose the project by hand for now, for example indoors where GP
 - `StampRenderer` – draws the stamp. The same code draws it on the preview, into a photo and into each video frame.
 - `CameraRig` – the camera (CameraX). Photos are stamped after capture at full size. Video uses an overlay drawn into the camera stream before the recorder.
 - `PhotoSaver` – turns the photo upright, stamps it, saves it to the gallery with EXIF.
+- `StampPhotosActivity`, `PhotoInfo` – stamping photos already in the gallery.
 - `LocationTracker` – GPS and network position, and the address lookup.
 - `MainActivity`, `ProjectsActivity`, `SettingsActivity` and the small view classes – the screens.

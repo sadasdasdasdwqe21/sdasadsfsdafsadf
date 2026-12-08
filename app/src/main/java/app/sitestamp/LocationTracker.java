@@ -161,7 +161,7 @@ final class LocationTracker implements LocationListener {
         });
     }
 
-    private static String format(Address a) {
+    static String format(Address a) {
         String line = a.getMaxAddressLineIndex() >= 0 ? a.getAddressLine(0) : null;
         if (line != null && !line.trim().isEmpty()) return line.trim();
         StringBuilder sb = new StringBuilder();

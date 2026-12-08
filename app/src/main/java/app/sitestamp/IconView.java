@@ -16,6 +16,7 @@ final class IconView extends View {
     static final int SWITCH = 3;
     static final int SETTINGS = 4;
     static final int PIN = 5;
+    static final int GALLERY = 6;
 
     private final int kind;
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -116,6 +117,22 @@ final class IconView extends View {
                 c.drawCircle(9, 6.5f, 2.6f, stroke);
                 c.drawCircle(15.5f, 12f, 2.6f, stroke);
                 c.drawCircle(8, 17.5f, 2.6f, stroke);
+                break;
+            case GALLERY:
+                // A picture with a band along its bottom: a label added to a photo.
+                rect.set(3, 4, 21, 20);
+                c.drawRoundRect(rect, 2.5f, 2.5f, stroke);
+                path.rewind();
+                path.moveTo(3.6f, 13.6f);
+                path.lineTo(8.6f, 8.8f);
+                path.lineTo(12.4f, 12.4f);
+                path.lineTo(15.2f, 10f);
+                path.lineTo(20.4f, 14.2f);
+                c.drawPath(path, stroke);
+                fill.setColor(color);
+                c.drawCircle(16.2f, 7.6f, 1.5f, fill);
+                rect.set(3, 15.6f, 21, 20);
+                c.drawRoundRect(rect, 2, 2, fill);
                 break;
             case PIN:
             default:
