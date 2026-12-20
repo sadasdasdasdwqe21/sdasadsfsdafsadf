@@ -29,6 +29,8 @@ final class Prefs {
     static final String THEME = "theme";
     static final String PHOTO_SIZE = "photo_size";
     static final String VIDEO_QUALITY = "video_quality";
+    /** "max", "8k", "uhd", "fhd", "hd" or "sd". Replaces the old index setting. */
+    static final String VIDEO_RES = "video_res";
     static final String AUDIO = "audio";
     static final String SOUND = "shutter_sound";
     static final String GRID = "grid";
@@ -69,9 +71,19 @@ final class Prefs {
         "Same as the phone", "Dark", "Light"
     };
     static final String[] PHOTO_SIZE_NAMES = {
-        "Full (best detail)", "Medium (about 8 MP)", "Small (about 3 MP, easy to send)"
+        "Maximum the phone allows", "Medium (about 8 MP)", "Small (about 3 MP, easy to send)"
     };
-    static final String[] VIDEO_QUALITY_NAMES = {"Full HD 1080p", "HD 720p", "SD 480p"};
+    static final String[] VIDEO_RES_KEYS = {"max", "8k", "uhd", "fhd", "hd", "sd"};
+    static final String[] VIDEO_RES_NAMES = {"Highest the phone allows", "8K", "4K UHD",
+        "Full HD 1080p", "HD 720p", "SD 480p"};
+
+    String videoRes() {
+        String v = getS(VIDEO_RES, "max");
+        for (String k : VIDEO_RES_KEYS) {
+            if (k.equals(v)) return v;
+        }
+        return "max";
+    }
 
     private final SharedPreferences sp;
 

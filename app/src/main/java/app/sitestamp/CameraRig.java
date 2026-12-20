@@ -125,7 +125,9 @@ final class CameraRig {
     private boolean burnIn = true;
     private boolean wantFront;
     private int photoSize;
-    private int videoQuality;
+    /** "max", "8k", "uhd", "fhd", "hd" or "sd". 8K itself is recorded by {@link Camera8K}. */
+    private String videoRes = "max";
+    private Quality videoQ = Quality.FHD;
     private boolean bound;
     private int surfaceRotation = Surface.ROTATION_0;
     private int flashMode = ImageCapture.FLASH_MODE_OFF;
@@ -152,13 +154,13 @@ final class CameraRig {
     }
 
     /** Opens the camera in the given mode. Safe to call again to change mode or lens. */
-    void open(boolean video, boolean front, int photoSizeIndex, int videoQualityIndex,
+    void open(boolean video, boolean front, int photoSizeIndex, String videoResolution,
             boolean burnInVideo) {
         wantVideo = video;
         burnIn = burnInVideo;
         wantFront = front;
         photoSize = photoSizeIndex;
-        videoQuality = videoQualityIndex;
+        videoRes = videoResolution == null ? "max" : videoResolution;
         if (provider != null) {
             bind();
             return;
@@ -231,16 +233,24 @@ final class CameraRig {
             if (!wantVideo) {
                 imageCapture = new ImageCapture.Builder()
                         .setResolutionSelector(photoSelector(photoSize))
+                        // Slower, but the best picture the camera can make, saved at full quality.
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                        .setJpegQuality(100)
                         .setFlashMode(flashMode)
                         .setTargetRotation(surfaceRotation)
                         .build();
                 camera = provider.bindToLifecycle(activity, selector, preview, imageCapture);
             } else {
-                Quality q = videoQuality == 2 ? Quality.SD
-                        : videoQuality == 1 ? Quality.HD : Quality.FHD;
+                boolean uhd = CameraCaps.get(activity).uhd;
+                Quality q = "sd".equals(videoRes) ? Quality.SD
+                        : "hd".equals(videoRes) ? Quality.HD
+                        : "fhd".equals(videoRes) || !uhd ? Quality.FHD : Quality.UHD;
+                videoQ = q;
                 Recorder recorder = new Recorder.Builder()
                         .setQualitySelector(QualitySelector.from(q,
                                 FallbackStrategy.lowerQualityOrHigherThan(q)))
+                        // High bitrate for the most detail; the phone lowers it if it must.
+                        .setTargetVideoEncodingBitRate(bitrateFor(q))
                         .setAspectRatio(AspectRatio.RATIO_16_9)
                         .build();
                 VideoCapture.Builder<Recorder> vb = new VideoCapture.Builder<>(recorder);
@@ -311,7 +321,58 @@ final class CameraRig {
         }
     }
 
+    private static int bitrateFor(Quality q) {
+        if (q == Quality.UHD) return 60_000_000;
+        if (q == Quality.FHD) return 24_000_000;
+        if (q == Quality.HD) return 12_000_000;
+        return 5_000_000;
+    }
+
+    /** Closes the camera, for when the 8K recorder takes it over. */
+    void unbind() {
+        if (provider != null) {
+            try {
+                provider.unbindAll();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        closeEffect();
+        bound = false;
+        camera = null;
+        imageCapture = null;
+        videoCapture = null;
+    }
+
+    /** What the camera is really using, for example "12 MP" or "4K". */
+    String resolutionLabel() {
+        try {
+            if (!bound || camera == null) return "";
+            if (imageCapture != null) {
+                androidx.camera.core.ResolutionInfo ri = imageCapture.getResolutionInfo();
+                return ri == null ? "" : CameraCaps.megapixels(ri.getResolution());
+            }
+            if (videoCapture != null) {
+                Size s = QualitySelector.getResolution(camera.getCameraInfo(), videoQ);
+                if (s == null) return "";
+                int h = Math.min(s.getWidth(), s.getHeight());
+                return h >= 2160 ? "4K" : h + "p";
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return "";
+    }
+
     private static ResolutionSelector photoSelector(int sizeIndex) {
+        if (sizeIndex == 0) {
+            // The largest picture the phone offers apps, including its slower
+            // high-resolution sizes.
+            return new ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                    .setAllowedResolutionMode(
+                            ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
+                    .build();
+        }
         Size bound = sizeIndex == 2 ? new Size(2048, 1536)
                 : sizeIndex == 1 ? new Size(3264, 2448) : new Size(4640, 3480);
         return new ResolutionSelector.Builder()

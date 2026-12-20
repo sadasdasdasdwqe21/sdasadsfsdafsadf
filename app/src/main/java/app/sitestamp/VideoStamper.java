@@ -15,6 +15,9 @@ import androidx.media3.effect.BitmapOverlay;
 import androidx.media3.effect.OverlayEffect;
 import androidx.media3.effect.TextureOverlay;
 import androidx.media3.transformer.Composition;
+import androidx.media3.transformer.DefaultEncoderFactory;
+import androidx.media3.transformer.VideoEncoderSettings;
+import android.media.MediaMetadataRetriever;
 import androidx.media3.transformer.EditedMediaItem;
 import androidx.media3.transformer.EditedMediaItemSequence;
 import androidx.media3.transformer.Effects;
@@ -85,12 +88,21 @@ final class VideoStamper {
                 .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
                 .build();
         final String path = output.getAbsolutePath();
+        final int bitrate = targetBitrate(app, input);
 
         main.post(new Runnable() {
             @Override
             public void run() {
                 try {
-                    Transformer t = new Transformer.Builder(app)
+                    Transformer.Builder tb = new Transformer.Builder(app);
+                    if (bitrate > 0) {
+                        // Match the original's bitrate, so the stamped video keeps its detail.
+                        tb.setEncoderFactory(new DefaultEncoderFactory.Builder(app)
+                                .setRequestedVideoEncoderSettings(new VideoEncoderSettings.Builder()
+                                        .setBitrate(bitrate).build())
+                                .build());
+                    }
+                    Transformer t = tb
                             .addListener(new Transformer.Listener() {
                                 @Override
                                 public void onCompleted(Composition c, ExportResult r) {
@@ -158,6 +170,26 @@ final class VideoStamper {
             //noinspection ResultOfMethodCallIgnored
             output.delete();
             throw new IOException(e == null ? "the video editor made no file" : e);
+        }
+    }
+
+    /** About the original's video bitrate, or 0 when it cannot be read. */
+    static int targetBitrate(Context c, Uri input) {
+        MediaMetadataRetriever mr = new MediaMetadataRetriever();
+        try {
+            mr.setDataSource(c, input);
+            String b = mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
+            if (b == null) return 0;
+            long total = Long.parseLong(b.trim());
+            long video = total - 320_000; // Leave out the sound.
+            return (int) Math.max(8_000_000L, Math.min(200_000_000L, video * 105 / 100));
+        } catch (Exception e) {
+            return 0;
+        } finally {
+            try {
+                mr.release();
+            } catch (Exception ignored) {
+            }
         }
     }
 

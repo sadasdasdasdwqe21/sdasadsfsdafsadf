@@ -41,6 +41,7 @@ import androidx.camera.core.ImageCapture;
 import androidx.camera.view.PreviewView;
 
 import java.io.File;
+import android.view.TextureView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -101,7 +102,13 @@ public final class MainActivity extends ComponentActivity
     private boolean busy;
     private int counting;
     private boolean pendingRecordAfterAudio;
-    private int openedPhotoSize = -1, openedVideoQuality = -1;
+    private int openedPhotoSize = -1;
+    private String openedVideoRes = "";
+    private TextureView texture;
+    private Camera8K cam8k;
+    /** The 8K recorder has the camera instead of the normal camera library. */
+    private boolean eightK;
+    private TextView qualityLabel;
     /** The video recording mode the camera was opened with: stamp burned in, or added after. */
     private boolean openedBurnIn = true;
     private TextView jobLabel;
@@ -212,6 +219,20 @@ public final class MainActivity extends ComponentActivity
         flashIcon = icon(IconView.FLASH, top, icon);
         timerIcon = icon(IconView.TIMER, top, icon);
         gridIcon = icon(IconView.GRID, top, icon);
+        qualityLabel = Ui.text(this, "", 12, Ui.TEXT, true);
+        qualityLabel.setBackground(Ui.round(Ui.PANEL_HI, Ui.dp(this, 10)));
+        qualityLabel.setPadding(Ui.dp(this, 8), Ui.dp(this, 3), Ui.dp(this, 8), Ui.dp(this, 3));
+        qualityLabel.setVisibility(View.GONE);
+        qualityLabel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!isRec()) startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+            }
+        });
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qlp.setMarginStart(Ui.dp(this, 6));
+        top.addView(qualityLabel, qlp);
         View spacer = new View(this);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
         galleryIcon = icon(IconView.GALLERY, top, icon);
@@ -227,6 +248,9 @@ public final class MainActivity extends ComponentActivity
         frame = new AspectFrame(this);
         previewView = new PreviewView(this);
         frame.addView(previewView, match());
+        texture = new TextureView(this);
+        texture.setVisibility(View.GONE);
+        frame.addView(texture, match());
         overlay = new StampOverlayView(this);
         frame.addView(overlay, match());
         curtain = new View(this);
@@ -414,28 +438,28 @@ public final class MainActivity extends ComponentActivity
         pinIcon.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (rig.isRecording()) return;
+                if (isRec()) return;
                 startActivity(new Intent(MainActivity.this, ProjectsActivity.class));
             }
         });
         galleryIcon.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (rig.isRecording()) return;
+                if (isRec()) return;
                 galleryMenu();
             }
         });
         settingsIcon.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (rig.isRecording()) return;
+                if (isRec()) return;
                 startActivity(new Intent(MainActivity.this, SettingsActivity.class));
             }
         });
         switchIcon.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (rig.isRecording() || !canSwitch) return;
+                if (isRec() || !canSwitch) return;
                 front = !front;
                 openCamera();
             }
@@ -457,7 +481,8 @@ public final class MainActivity extends ComponentActivity
                 new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                     @Override
                     public boolean onScale(ScaleGestureDetector d) {
-                        float z = rig.zoomBy(d.getScaleFactor());
+                        float z = eightK ? cam8k.zoomBy(d.getScaleFactor())
+                                : rig.zoomBy(d.getScaleFactor());
                         if (z > 0) showZoom(z);
                         return true;
                     }
@@ -486,7 +511,7 @@ public final class MainActivity extends ComponentActivity
                         break;
                     case MotionEvent.ACTION_UP:
                         if (!moved && cameraReady) {
-                            rig.focusAt(e.getX(), e.getY());
+                            if (!eightK) rig.focusAt(e.getX(), e.getY());
                             overlay.showFocusRing(e.getX(), e.getY());
                         }
                         break;
@@ -540,9 +565,9 @@ public final class MainActivity extends ComponentActivity
         tick.run();
         if (granted(Manifest.permission.CAMERA)) {
             boolean changed = openedPhotoSize != prefs.getI(Prefs.PHOTO_SIZE, 0)
-                    || openedVideoQuality != prefs.getI(Prefs.VIDEO_QUALITY, 0)
+                    || !openedVideoRes.equals(prefs.videoRes())
                     || openedBurnIn != burnInSetting();
-            if (changed || !rig.isBound()) openCamera();
+            if (changed || !(eightK ? cam8k.isOpen() : rig.isBound())) openCamera();
         } else {
             showCameraNeeded();
         }
@@ -558,6 +583,10 @@ public final class MainActivity extends ComponentActivity
         handler.removeCallbacks(tick);
         cancelCountdown();
         if (rig.isRecording()) rig.stopRecording();
+        if (cam8k != null) {
+            // Keeps what was recorded, then frees the camera.
+            cam8k.close();
+        }
         tracker.stop();
         orientation.disable();
     }
@@ -565,6 +594,7 @@ public final class MainActivity extends ComponentActivity
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (cam8k != null) cam8k.close();
         handler.removeCallbacksAndMessages(null);
         rig.release();
         tracker.shutdown();
@@ -590,7 +620,7 @@ public final class MainActivity extends ComponentActivity
         }
         if (LocationTracker.hasPermission(this)) tracker.start();
         if (granted(Manifest.permission.CAMERA)) {
-            if (!rig.isBound()) openCamera();
+            if (!(eightK ? cam8k.isOpen() : rig.isBound())) openCamera();
         } else {
             showCameraNeeded();
         }
@@ -633,12 +663,61 @@ public final class MainActivity extends ComponentActivity
         if (!granted(Manifest.permission.CAMERA)) return;
         cameraReady = false;
         openedPhotoSize = prefs.getI(Prefs.PHOTO_SIZE, 0);
-        openedVideoQuality = prefs.getI(Prefs.VIDEO_QUALITY, 0);
+        openedVideoRes = prefs.videoRes();
+        openedBurnIn = burnInSetting();
+        qualityLabel.setVisibility(View.GONE);
+        boolean want8k = videoMode && !front && wants8k();
+        if (want8k) {
+            // 8K: the Camera2 recorder takes the camera; the normal camera library lets go.
+            rig.unbind();
+            eightK = true;
+            previewView.setVisibility(View.GONE);
+            texture.setVisibility(View.VISIBLE);
+            overlay.setShowStamp(true);
+            if (cam8k == null) {
+                cam8k = new Camera8K(this, texture, new Camera8K.Host() {
+                    @Override
+                    public void on8kReady() {
+                        onCameraReady(CameraCaps.get(MainActivity.this).hasFlash, true, false);
+                    }
+
+                    @Override
+                    public void on8kError(String message) {
+                        // Fall back to the best the normal camera can do.
+                        prefs.setB("eightk_failed", true);
+                        toast(message + " Using 4K instead.");
+                        openCamera();
+                    }
+                }, CameraCaps.get(this));
+            }
+            cam8k.open();
+            return;
+        }
+        if (cam8k != null) cam8k.close();
+        eightK = false;
+        texture.setVisibility(View.GONE);
+        previewView.setVisibility(View.VISIBLE);
         rig.setFlashMode(photoFlashMode());
         rig.setDeviceRotation(surfaceFor(deviceDegrees));
-        openedBurnIn = burnInSetting();
-        rig.open(videoMode, front, openedPhotoSize, openedVideoQuality, openedBurnIn);
+        rig.open(videoMode, front, openedPhotoSize, openedVideoRes, openedBurnIn);
         overlay.setShowStamp(!videoMode || !openedBurnIn);
+    }
+
+    /** 8K is asked for (or "highest"), the phone offers it to apps, and it has worked. */
+    private boolean wants8k() {
+        String r = prefs.videoRes();
+        if (!"8k".equals(r) && !"max".equals(r)) return false;
+        return CameraCaps.get(this).eightK && !prefs.getB("eightk_failed", false);
+    }
+
+    private boolean isRec() {
+        return rig.isRecording() || (cam8k != null && cam8k.isRecording());
+    }
+
+    private void showQuality() {
+        String label = eightK ? "8K" : rig.resolutionLabel();
+        qualityLabel.setText(label);
+        qualityLabel.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     /**
@@ -657,7 +736,8 @@ public final class MainActivity extends ComponentActivity
         canSwitch = switchable;
         front = isFront;
         messagePanel.setVisibility(View.GONE);
-        rig.setDeviceRotation(surfaceFor(deviceDegrees));
+        if (!eightK) rig.setDeviceRotation(surfaceFor(deviceDegrees));
+        showQuality();
         applyFlash();
         updateIcons();
         refreshStamp();
@@ -683,14 +763,18 @@ public final class MainActivity extends ComponentActivity
     private void applyFlash() {
         if (videoMode) {
             if (flash == 2) flash = 0;
-            rig.setTorch(flash == 1);
+            if (eightK) {
+                cam8k.setTorch(flash == 1);
+            } else {
+                rig.setTorch(flash == 1);
+            }
         } else {
             rig.setFlashMode(photoFlashMode());
         }
     }
 
     private void setVideoMode(boolean video) {
-        if (video == videoMode || rig.isRecording() || busy) return;
+        if (video == videoMode || isRec() || busy) return;
         cancelCountdown();
         videoMode = video;
         prefs.setB(Prefs.VIDEO_MODE, video);
@@ -715,7 +799,7 @@ public final class MainActivity extends ComponentActivity
         timerIcon.setEnabled(!videoMode);
         gridIcon.setState(grid, false, "");
         overlay.setShowGrid(grid);
-        boolean rec = rig != null && rig.isRecording();
+        boolean rec = rig != null && isRec();
         pinIcon.setEnabled(!rec);
         galleryIcon.setEnabled(!rec);
         galleryIcon.invalidate();
@@ -845,7 +929,7 @@ public final class MainActivity extends ComponentActivity
     }
 
     private void onChip() {
-        if (rig.isRecording()) return;
+        if (isRec()) return;
         if (!LocationTracker.hasPermission(this)) {
             if (shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
                     || !prefs.getB("asked_location", false)) {
@@ -919,8 +1003,12 @@ public final class MainActivity extends ComponentActivity
     private void onShutter() {
         if (!cameraReady) return;
         if (videoMode) {
-            if (rig.isRecording()) {
-                rig.stopRecording();
+            if (isRec()) {
+                if (eightK) {
+                    cam8k.stopRecording();
+                } else {
+                    rig.stopRecording();
+                }
             } else {
                 startRecording();
             }
@@ -1059,7 +1147,7 @@ public final class MainActivity extends ComponentActivity
     }
 
     private void beginRecording() {
-        if (!cameraReady || !videoMode || rig.isRecording()) return;
+        if (!cameraReady || !videoMode || isRec()) return;
         long time = System.currentTimeMillis();
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME,
@@ -1072,7 +1160,8 @@ public final class MainActivity extends ComponentActivity
             } catch (RuntimeException ignored) {
             }
         }
-        final boolean clean = !rig.isBurnIn();
+        // 8K has no live stamp, so it is always recorded clean and stamped straight after.
+        final boolean clean = eightK || !rig.isBurnIn();
         recordFile = clean ? StampLog.newCleanFile(getApplicationContext(), true) : null;
         recordProject = activeProject == null ? null : activeProject.copy();
         recordFix = copy(fix);
@@ -1109,6 +1198,14 @@ public final class MainActivity extends ComponentActivity
                             } catch (RuntimeException ignored) {
                             }
                         }
+                        if (eightK && failed && uri == null) {
+                            // 8K would not start: remember it and switch to the best 4K.
+                            prefs.setB("eightk_failed", true);
+                            recordFile = null;
+                            toast("8K recording did not work on this phone. Switched to 4K.");
+                            openCamera();
+                            return;
+                        }
                         if (clean) {
                             onCleanRecordingDone(failed);
                         } else if (!failed && uri != null && !Uri.EMPTY.equals(uri)) {
@@ -1117,7 +1214,10 @@ public final class MainActivity extends ComponentActivity
                         if (message != null && !message.isEmpty()) toast(message);
                     }
                 };
-        if (clean) {
+        if (eightK) {
+            cam8k.startRecording(recordFile, tracker.last(), prefs.getB(Prefs.AUDIO, true),
+                    deviceDegrees, cb);
+        } else if (clean) {
             rig.startRecording(recordFile, tracker.last(), prefs.getB(Prefs.AUDIO, true), cb);
         } else {
             rig.startRecording(values, tracker.last(), prefs.getB(Prefs.AUDIO, true), cb);

@@ -177,7 +177,8 @@ public final class SettingsActivity extends Activity {
 
         section("Photo and video");
         choice("Photo size", Prefs.PHOTO_SIZE, Prefs.PHOTO_SIZE_NAMES, 0);
-        choice("Video quality", Prefs.VIDEO_QUALITY, Prefs.VIDEO_QUALITY_NAMES, 0);
+        videoChoice();
+        cameraInfo();
         toggle("Record sound with video", null, Prefs.AUDIO);
         toggle("Shutter sound", null, Prefs.SOUND);
 
@@ -348,6 +349,79 @@ public final class SettingsActivity extends Activity {
         b.setClickable(true);
         b.setFocusable(true);
         return b;
+    }
+
+    /** Video resolution, offering only what this phone lets apps record. */
+    private void videoChoice() {
+        final CameraCaps caps = CameraCaps.get(this);
+        final List<String> keys = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        String top = caps.eightK ? "8K" : caps.uhd ? "4K" : "Full HD";
+        for (int i = 0; i < Prefs.VIDEO_RES_KEYS.length; i++) {
+            String k = Prefs.VIDEO_RES_KEYS[i];
+            if ("8k".equals(k) && !caps.eightK) continue;
+            if ("uhd".equals(k) && !caps.uhd) continue;
+            keys.add(k);
+            names.add("max".equals(k) ? Prefs.VIDEO_RES_NAMES[i] + " (" + top + ")"
+                    : Prefs.VIDEO_RES_NAMES[i]);
+        }
+        String current = prefs.videoRes();
+        int at = Math.max(0, keys.indexOf(current));
+        LinearLayout row = rowBox();
+        String sub = names.get(at);
+        if (prefs.getB("eightk_failed", false) && caps.eightK
+                && ("8k".equals(current) || "max".equals(current))) {
+            sub += ". 8K did not start last time, so 4K is used; choose again to retry 8K.";
+        }
+        labels(row, "Video quality", sub);
+        final String[] arr = names.toArray(new String[0]);
+        final int shown = at;
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new AlertDialog.Builder(SettingsActivity.this)
+                        .setTitle("Video quality")
+                        .setSingleChoiceItems(arr, shown, new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int which) {
+                                d.dismiss();
+                                prefs.setS(Prefs.VIDEO_RES, keys.get(which));
+                                prefs.setB("eightk_failed", false);
+                                build();
+                            }
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            }
+        });
+    }
+
+    /** What the phone really gives SiteStamp, so the limits are clear. */
+    private void cameraInfo() {
+        CameraCaps caps = CameraCaps.get(this);
+        StringBuilder sb = new StringBuilder();
+        sb.append("Photos: up to ").append(CameraCaps.megapixels(caps.photoMax));
+        if (caps.sensorMax != null && caps.photoMax != null
+                && (long) caps.sensorMax.getWidth() * caps.sensorMax.getHeight()
+                > 1.5 * caps.photoMax.getWidth() * caps.photoMax.getHeight()) {
+            sb.append(". The sensor has ").append(CameraCaps.megapixels(caps.sensorMax))
+                    .append(", but the phone keeps that mode for its own camera app. For a "
+                            + "full-size photo, take it in the phone's camera at its highest "
+                            + "setting, then use Add stamp to photos: the stamp is added at "
+                            + "full size.");
+        } else {
+            sb.append(".");
+        }
+        sb.append("\nVideo: up to ").append(caps.eightK ? "8K (" + caps.eightKFps + " fps)"
+                : caps.uhd ? "4K" : "Full HD").append(" for apps.");
+        if (!caps.eightK) {
+            sb.append(" For 8K, record in the phone's camera, then use Add stamp to videos.");
+        } else {
+            sb.append(" 8K uses a lot of space (about 600 MB a minute) and the stamp takes a "
+                    + "while to add after recording.");
+        }
+        TextView t = Ui.text(this, sb.toString(), 12, Ui.DIM, false);
+        body.addView(t, Ui.margins(Ui.fill(), Ui.dp(this, 4), 0, Ui.dp(this, 4), Ui.dp(this, 8)));
     }
 
     private void cleanStorageRow() {

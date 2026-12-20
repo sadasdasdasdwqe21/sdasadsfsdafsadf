@@ -10,7 +10,7 @@ final class PhotoInfo {
     private PhotoInfo() {}
 
     /** Photos above this many pixels are shrunk by halves before the stamp is drawn. */
-    static final long MAX_PIXELS = 52_000_000L;
+    static final long MAX_PIXELS = 210_000_000L;
 
     /**
      * Reads the camera's own date, such as "2026:11:10 15:03:22", with its offset from UTC

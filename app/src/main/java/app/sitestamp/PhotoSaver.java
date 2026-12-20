@@ -49,6 +49,8 @@ final class PhotoSaver {
         boolean flip;
         /** The source photo's details, for copying camera settings across. Can be null. */
         ExifInterface original;
+        /** Set while saving: how far the saved picture must be turned to stand upright. */
+        int outOrientation;
         Bitmap bitmap;
         /** Degrees to turn the picture clockwise so it stands upright. */
         int rotation;
@@ -93,7 +95,7 @@ final class PhotoSaver {
         Uri uri = null;
         try {
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                if (!out.compress(Bitmap.CompressFormat.JPEG, 93, fos)) {
+                if (!out.compress(Bitmap.CompressFormat.JPEG, 100, fos)) {
                     throw new IOException("Could not write the photo");
                 }
             } finally {
@@ -162,11 +164,16 @@ final class PhotoSaver {
         boolean whole = crop.width() == src.getWidth() && crop.height() == src.getHeight();
         StampRenderer renderer = new StampRenderer();
 
-        if (rot == 0 && whole && !r.flip && src.isMutable()) {
-            renderer.draw(new Canvas(src), src.getWidth(), src.getHeight(), null, 0, false,
+        if (whole && !r.flip && src.isMutable()) {
+            // Draw the stamp the right way up straight onto the picture as stored, and let
+            // the photo's orientation tag turn it. No second copy of the picture is needed,
+            // so even very large photos fit in memory, and no pixel is resampled.
+            renderer.draw(new Canvas(src), src.getWidth(), src.getHeight(), null, rot, false,
                     r.lines, r.style);
+            r.outOrientation = rot;
             return src;
         }
+        r.outOrientation = 0;
 
         int cw = crop.width(), ch = crop.height();
         boolean swap = rot == 90 || rot == 270;
@@ -215,6 +222,9 @@ final class PhotoSaver {
                 ex.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL);
             }
             ex.setAttribute(ExifInterface.TAG_SOFTWARE, "SiteStamp");
+            int o = r.outOrientation;
+            ex.setAttribute(ExifInterface.TAG_ORIENTATION,
+                    o == 90 ? "6" : o == 180 ? "3" : o == 270 ? "8" : "1");
             if (r.project != null && !StampText.blank(r.project.name)) {
                 ex.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, r.project.name.trim());
             }

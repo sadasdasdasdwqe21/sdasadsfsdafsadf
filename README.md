@@ -30,6 +30,8 @@ This screen reads the gallery itself rather than through Android's photo picker,
 
 **Remove a stamp.** Picture icon > "Remove a stamp", or Share > Remove SiteStamp from the gallery. Pick items; the version without the stamp goes back to `DCIM/SiteStamp Originals/<project>/` and the stamped one is deleted (or keep both). This works for anything stamped from version 1.3 on while "Keep a copy without the stamp" is on, because a stamp drawn into a picture cannot be wiped off the pixels; the app keeps the clean version in its own storage instead. Settings shows how much space those copies use and can delete them.
 
+**Quality.** Photos use the largest size the phone offers apps (CameraX's highest available size, including its slower high-resolution sizes), the best-quality capture mode and JPEG quality 100. Video defaults to the highest the phone allows: 8K through a Camera2 recorder (`Camera8K`) when the phone offers 8K to apps and has an encoder for it, otherwise 4K through CameraX at a high bitrate. If 8K fails it falls back to 4K and remembers. Stamped videos keep the original's bitrate. A badge at the top of the camera screen shows the resolution really in use, and Settings shows what the phone allows (`CameraCaps`). Phone makers may keep modes such as 200 MP photos for their own camera app; such photos and videos can still be stamped at full size from the gallery.
+
 **Settings** (sliders icon), with a sample picture at the top that changes as you choose:
 
 - Position: nine places (each corner, the middle of each side, and the centre), plus how far the stamp sits from the edge.

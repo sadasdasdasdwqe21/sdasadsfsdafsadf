@@ -114,7 +114,14 @@ final class VideoQueue {
             e.stamped = uri.toString();
             e.status = StampLog.DONE;
             e.message = "";
-            StampLog.put(app, e);
+            if (prefs.getB(Prefs.KEEP_CLEAN, true)) {
+                StampLog.put(app, e);
+            } else {
+                // Recorded clean only because 8K needs it; no copy was asked for.
+                //noinspection ResultOfMethodCallIgnored
+                clean.delete();
+                StampLog.remove(app, e.id);
+            }
             return uri;
         } catch (IOException | RuntimeException ex) {
             // Keep the footage: put the video in the gallery without the stamp.

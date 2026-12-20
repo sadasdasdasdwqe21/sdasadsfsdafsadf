@@ -60,7 +60,8 @@ public final class Tests {
 
         ok(PhotoInfo.sampleFor(4000, 3000) == 1, "12 MP kept whole");
         ok(PhotoInfo.sampleFor(8160, 6120) == 1, "50 MP kept whole");
-        ok(PhotoInfo.sampleFor(16320, 12240) == 2, "200 MP halved");
+        ok(PhotoInfo.sampleFor(16320, 12240) == 1, "200 MP kept whole");
+        ok(PhotoInfo.sampleFor(24000, 18000) == 2, "over 200 MP halved");
         ok(PhotoInfo.sampleFor(0, 100) == 1, "bad size");
 
         double[] v = PhotoInfo.iso6709("-02.5164+032.9175/");
