@@ -40,6 +40,7 @@ import androidx.camera.effects.Frame;
 import androidx.camera.effects.OverlayEffect;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.video.FallbackStrategy;
+import androidx.camera.video.FileOutputOptions;
 import androidx.camera.video.MediaStoreOutputOptions;
 import androidx.camera.video.PendingRecording;
 import androidx.camera.video.Quality;
@@ -120,6 +121,8 @@ final class CameraRig {
     private Recording recording;
 
     private boolean wantVideo;
+    /** Video: draw the stamp into the recording itself, instead of adding it afterwards. */
+    private boolean burnIn = true;
     private boolean wantFront;
     private int photoSize;
     private int videoQuality;
@@ -149,8 +152,10 @@ final class CameraRig {
     }
 
     /** Opens the camera in the given mode. Safe to call again to change mode or lens. */
-    void open(boolean video, boolean front, int photoSizeIndex, int videoQualityIndex) {
+    void open(boolean video, boolean front, int photoSizeIndex, int videoQualityIndex,
+            boolean burnInVideo) {
         wantVideo = video;
+        burnIn = burnInVideo;
         wantFront = front;
         photoSize = photoSizeIndex;
         videoQuality = videoQualityIndex;
@@ -184,6 +189,11 @@ final class CameraRig {
 
     boolean isFront() {
         return wantFront;
+    }
+
+    /** True when the video being recorded carries the stamp already. */
+    boolean isBurnIn() {
+        return burnIn;
     }
 
     boolean isRecording() {
@@ -239,31 +249,37 @@ final class CameraRig {
                 vb.setTargetRotation(surfaceRotation);
                 videoCapture = vb.build();
 
-                redraw = true;
-                effect = new OverlayEffect(CameraEffect.PREVIEW | CameraEffect.VIDEO_CAPTURE,
-                        0, effectHandler, new androidx.core.util.Consumer<Throwable>() {
-                            @Override
-                            public void accept(Throwable t) {
-                                // The picture carries on without the stamp; a rebind restores it.
-                            }
-                        });
-                effect.setOnDrawListener(new androidx.arch.core.util.Function<Frame, Boolean>() {
-                    @Override
-                    public Boolean apply(Frame frame) {
-                        return drawOverlay(frame);
-                    }
-                });
+                if (burnIn) {
+                    redraw = true;
+                    effect = new OverlayEffect(CameraEffect.PREVIEW | CameraEffect.VIDEO_CAPTURE,
+                            0, effectHandler, new androidx.core.util.Consumer<Throwable>() {
+                                @Override
+                                public void accept(Throwable t) {
+                                    // The picture carries on without the stamp; a rebind
+                                    // restores it.
+                                }
+                            });
+                    effect.setOnDrawListener(
+                            new androidx.arch.core.util.Function<Frame, Boolean>() {
+                                @Override
+                                public Boolean apply(Frame frame) {
+                                    return drawOverlay(frame);
+                                }
+                            });
+                }
 
                 // Preview and video keep exactly the same upright 9:16 part of the picture.
                 ViewPort viewPort = new ViewPort.Builder(new Rational(9, 16), displayRotation())
                         .setScaleType(ViewPort.FILL_CENTER)
                         .build();
-                UseCaseGroup group = new UseCaseGroup.Builder()
+                UseCaseGroup.Builder gb = new UseCaseGroup.Builder()
                         .addUseCase(preview)
                         .addUseCase(videoCapture)
-                        .addEffect(effect)
-                        .setViewPort(viewPort)
-                        .build();
+                        .setViewPort(viewPort);
+                // Without the effect the video is recorded clean and the screen shows the
+                // stamp on top of the picture; the stamp is added to the file afterwards.
+                if (effect != null) gb.addEffect(effect);
+                UseCaseGroup group = gb.build();
                 camera = provider.bindToLifecycle(activity, selector, group);
             }
             bound = true;
@@ -426,17 +442,43 @@ final class CameraRig {
         }
     }
 
+    /** Records straight into the gallery. */
     void startRecording(ContentValues values, Location location, boolean audio,
             final RecordCallback cb) {
         if (!bound || videoCapture == null || recording != null) return;
-        applyRotation();
         MediaStoreOutputOptions.Builder ob = new MediaStoreOutputOptions.Builder(
                 activity.getContentResolver(), MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
                 .setContentValues(values);
         if (location != null) ob.setLocation(location);
+        PendingRecording pending;
         try {
-            PendingRecording pending = videoCapture.getOutput()
-                    .prepareRecording(activity, ob.build());
+            pending = videoCapture.getOutput().prepareRecording(activity, ob.build());
+        } catch (Exception e) {
+            cb.onFinished(null, true, "Recording could not start.");
+            return;
+        }
+        record(pending, audio, cb);
+    }
+
+    /** Records into a file in the app's own storage. */
+    void startRecording(java.io.File file, Location location, boolean audio,
+            final RecordCallback cb) {
+        if (!bound || videoCapture == null || recording != null) return;
+        FileOutputOptions.Builder ob = new FileOutputOptions.Builder(file);
+        if (location != null) ob.setLocation(location);
+        PendingRecording pending;
+        try {
+            pending = videoCapture.getOutput().prepareRecording(activity, ob.build());
+        } catch (Exception e) {
+            cb.onFinished(null, true, "Recording could not start.");
+            return;
+        }
+        record(pending, audio, cb);
+    }
+
+    private void record(PendingRecording pending, boolean audio, final RecordCallback cb) {
+        applyRotation();
+        try {
             if (audio && activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED) {
                 pending = pending.withAudioEnabled();

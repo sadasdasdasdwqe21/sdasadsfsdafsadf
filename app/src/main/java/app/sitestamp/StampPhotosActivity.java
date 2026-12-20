@@ -55,6 +55,9 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.io.File;
+import android.media.MediaMetadataRetriever;
 
 /**
  * Adds the stamp to photos that are already in the gallery.
@@ -67,6 +70,9 @@ import java.util.concurrent.Executors;
  * picker removes the GPS position from photos, and the position is what finds the project.
  */
 public final class StampPhotosActivity extends Activity {
+
+    /** Open on videos instead of photos. */
+    static final String EXTRA_VIDEOS = "videos";
 
     private static final int REQ_MEDIA = 11;
     private static final String AUTO = "auto";
@@ -87,6 +93,8 @@ public final class StampPhotosActivity extends Activity {
         long modified;
         long bucketId;
         String bucket = "";
+        boolean video;
+        long durationMs;
     }
 
     /** One photo picked for stamping, with what was read from it. */
@@ -125,7 +133,9 @@ public final class StampPhotosActivity extends Activity {
     private final List<Job> jobs = new ArrayList<>();
     private String batchChoice = AUTO;
     private boolean fromShare;
-    private volatile boolean cancel;
+    /** The grid shows videos instead of photos. */
+    private boolean videos;
+    private final AtomicBoolean cancel = new AtomicBoolean();
 
     private FrameLayout content;
     private TextView titleView, albumChip, selectAll, countView, nextButton;
@@ -171,6 +181,7 @@ public final class StampPhotosActivity extends Activity {
                 0, 1f));
         setContentView(root);
 
+        videos = getIntent().getBooleanExtra(EXTRA_VIDEOS, false);
         List<Uri> shared = sharedUris(getIntent());
         if (!shared.isEmpty()) {
             fromShare = true;
@@ -178,6 +189,12 @@ public final class StampPhotosActivity extends Activity {
                 Item it = new Item();
                 it.uri = u;
                 it.id = mediaId(u);
+                String type = null;
+                try {
+                    type = getContentResolver().getType(u);
+                } catch (RuntimeException ignored) {
+                }
+                it.video = type != null && type.startsWith("video/");
                 selectedOrder.add(it);
             }
             if (!hasMediaAccess()) {
@@ -207,7 +224,7 @@ public final class StampPhotosActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        cancel = true;
+        cancel.set(true);
         loader.shutdownNow();
         thumbs.shutdownNow();
         worker.shutdownNow();
@@ -226,7 +243,7 @@ public final class StampPhotosActivity extends Activity {
                     .setPositiveButton("Stop", new DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(DialogInterface d, int w) {
-                            cancel = true;
+                            cancel.set(true);
                         }
                     })
                     .setNegativeButton("Carry on", null)
@@ -241,11 +258,13 @@ public final class StampPhotosActivity extends Activity {
     private static String[] mediaPermissions() {
         if (Build.VERSION.SDK_INT >= 34) {
             return new String[] {"android.permission.READ_MEDIA_IMAGES",
+                    "android.permission.READ_MEDIA_VIDEO",
                     "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
                     Manifest.permission.ACCESS_MEDIA_LOCATION};
         }
         if (Build.VERSION.SDK_INT >= 33) {
             return new String[] {"android.permission.READ_MEDIA_IMAGES",
+                    "android.permission.READ_MEDIA_VIDEO",
                     Manifest.permission.ACCESS_MEDIA_LOCATION};
         }
         return new String[] {Manifest.permission.READ_EXTERNAL_STORAGE,
@@ -257,7 +276,8 @@ public final class StampPhotosActivity extends Activity {
     }
 
     private boolean fullAccess() {
-        return Build.VERSION.SDK_INT >= 33 ? granted("android.permission.READ_MEDIA_IMAGES")
+        return Build.VERSION.SDK_INT >= 33 ? granted(videos
+                ? "android.permission.READ_MEDIA_VIDEO" : "android.permission.READ_MEDIA_IMAGES")
                 : granted(Manifest.permission.READ_EXTERNAL_STORAGE);
     }
 
@@ -303,9 +323,9 @@ public final class StampPhotosActivity extends Activity {
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         int pad = Ui.dp(this, 28);
         box.setPadding(pad, pad, pad, pad);
-        TextView t = Ui.text(this, "To add the stamp to photos you already have, SiteStamp "
-                + "needs to see your photos and the location saved inside them. The location "
-                + "is what tells it which project each photo belongs to.", 15, Ui.TEXT, false);
+        TextView t = Ui.text(this, "To add the stamp to photos and videos you already have, "
+                + "SiteStamp needs to see them and the location saved inside them. The location "
+                + "is what tells it which project each one belongs to.", 15, Ui.TEXT, false);
         t.setGravity(Gravity.CENTER);
         box.addView(t, Ui.fill());
         TextView b = Ui.button(this, "Allow access to photos", true);
@@ -334,7 +354,7 @@ public final class StampPhotosActivity extends Activity {
 
     private void showGrid() {
         state = STATE_GRID;
-        titleView.setText("Add stamp to photos");
+        titleView.setText(videos ? "Add stamp to videos" : "Add stamp to photos");
         content.removeAllViews();
         LinearLayout col = Ui.column(this);
 
@@ -440,10 +460,14 @@ public final class StampPhotosActivity extends Activity {
             @Override
             public void run() {
                 final List<Item> found = new ArrayList<>();
-                Uri collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
+                Uri collection = videos
+                        ? MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                        : MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL);
                 String[] cols = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.BUCKET_ID,
                         MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-                        MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED};
+                        MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED,
+                        videos ? MediaStore.MediaColumns.DURATION
+                                : MediaStore.MediaColumns.DATE_ADDED};
                 // Photos SiteStamp made already carry a stamp, so they are left out.
                 String where = "(" + MediaStore.MediaColumns.RELATIVE_PATH + " IS NULL OR "
                         + MediaStore.MediaColumns.RELATIVE_PATH + " NOT LIKE ?)";
@@ -459,6 +483,8 @@ public final class StampPhotosActivity extends Activity {
                             it.bucket = c.isNull(2) ? "Other" : c.getString(2);
                             it.taken = c.isNull(3) ? 0 : c.getLong(3);
                             it.modified = c.isNull(4) ? 0 : c.getLong(4) * 1000L;
+                            it.video = videos;
+                            it.durationMs = !videos || c.isNull(5) ? 0 : c.getLong(5);
                             it.uri = ContentUris.withAppendedId(collection, it.id);
                             found.add(it);
                         }
@@ -618,6 +644,7 @@ public final class StampPhotosActivity extends Activity {
     private final class Cell extends FrameLayout {
         final ImageView image = new ImageView(StampPhotosActivity.this);
         final TextView tick = Ui.text(StampPhotosActivity.this, "", 14, 0xFF1A1300, true);
+        final TextView length = Ui.text(StampPhotosActivity.this, "", 11, 0xFFFFFFFF, true);
         long boundId = -2;
 
         Cell() {
@@ -634,6 +661,13 @@ public final class StampPhotosActivity extends Activity {
             int m = Ui.dp(StampPhotosActivity.this, 6);
             lp.setMargins(m, m, m, m);
             addView(tick, lp);
+            int q = Ui.dp(StampPhotosActivity.this, 5);
+            length.setBackground(Ui.round(0x99000000, Ui.dp(StampPhotosActivity.this, 6)));
+            length.setPadding(q, q / 5, q, q / 5);
+            LayoutParams llp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+            llp.setMargins(m, m, m, m);
+            addView(length, llp);
         }
 
         @Override
@@ -642,6 +676,8 @@ public final class StampPhotosActivity extends Activity {
         }
 
         void bind(Item it) {
+            length.setVisibility(it.video ? VISIBLE : GONE);
+            length.setText("\u25B6 " + PhotoInfo.duration(it.durationMs));
             boolean on = selected.contains(it.id);
             image.setAlpha(on ? 0.62f : 1f);
             if (on) {
@@ -698,8 +734,8 @@ public final class StampPhotosActivity extends Activity {
 
     private void showReview() {
         state = STATE_REVIEW;
-        titleView.setText(selectedOrder.size() == 1 ? "1 photo"
-                : selectedOrder.size() + " photos");
+        titleView.setText(selectedOrder.size() == 1 ? "1 item"
+                : selectedOrder.size() + " items");
         jobs.clear();
         for (Item it : selectedOrder) {
             Job j = new Job();
@@ -725,8 +761,8 @@ public final class StampPhotosActivity extends Activity {
         LinearLayout bar = Ui.column(this);
         bar.setBackgroundColor(Ui.PANEL);
         bar.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 12));
-        TextView go = Ui.button(this, jobs.size() == 1 ? "Add stamp to 1 photo"
-                : "Add stamp to " + jobs.size() + " photos", true);
+        TextView go = Ui.button(this, jobs.size() == 1 ? "Add stamp to 1 item"
+                : "Add stamp to " + jobs.size() + " items", true);
         go.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -950,6 +986,10 @@ public final class StampPhotosActivity extends Activity {
     }
 
     private void readPhoto(Job j) {
+        if (j.item.video) {
+            readVideo(j);
+            return;
+        }
         Item it = j.item;
         long exifTime = -1;
         try (ParcelFileDescriptor fd = openPhoto(it.uri)) {
@@ -976,6 +1016,48 @@ public final class StampPhotosActivity extends Activity {
             j.timeKnown = true;
         } else if (exifTime > 0) {
             j.time = exifTime;
+            j.timeKnown = true;
+        } else if (it.modified > 0) {
+            j.time = it.modified;
+            j.timeKnown = true;
+        } else {
+            j.time = System.currentTimeMillis();
+            j.timeKnown = false;
+        }
+    }
+
+    /** Reads a video's own position, date and length. */
+    private void readVideo(Job j) {
+        Item it = j.item;
+        long videoTime = -1;
+        MediaMetadataRetriever mr = new MediaMetadataRetriever();
+        try (ParcelFileDescriptor fd = openPhoto(it.uri)) {
+            mr.setDataSource(fd.getFileDescriptor());
+            double[] ll = PhotoInfo.iso6709(
+                    mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION));
+            if (ll != null) {
+                j.hasGps = true;
+                j.lat = ll[0];
+                j.lon = ll[1];
+            }
+            videoTime = PhotoInfo.videoTime(
+                    mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE));
+            String d = mr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (d != null && it.durationMs <= 0) it.durationMs = Long.parseLong(d.trim());
+        } catch (Exception ignored) {
+            // No details: the video is still stamped, with what is known.
+        } finally {
+            try {
+                mr.release();
+            } catch (Exception ignored) {
+            }
+        }
+        if (it.taken <= 0 && it.modified <= 0) fillDatesFromStore(it);
+        if (videoTime > 0) {
+            j.time = videoTime;
+            j.timeKnown = true;
+        } else if (it.taken > 0) {
+            j.time = it.taken;
             j.timeKnown = true;
         } else if (it.modified > 0) {
             j.time = it.modified;
@@ -1078,7 +1160,7 @@ public final class StampPhotosActivity extends Activity {
                 project.setText(p.name + (auto ? "" : "  ·  chosen"));
                 project.setTextColor(auto ? Ui.GREEN : Ui.ACCENT_TEXT);
             } else if (auto && !j.hasGps) {
-                project.setText("No project name: no location in this photo");
+                project.setText("No project name: no location saved in it");
                 project.setTextColor(Ui.ACCENT_TEXT);
             } else if (auto) {
                 project.setText("No project name: not taken on a saved site");
@@ -1089,7 +1171,9 @@ public final class StampPhotosActivity extends Activity {
             }
             String date = StampText.date(prefs.getI(Prefs.DATE_PATTERN, 0), j.time,
                     TimeZone.getDefault());
-            when.setText(j.timeKnown ? date : date + "  (photo has no date: now is used)");
+            String kind = j.item.video ? "Video " + PhotoInfo.duration(j.item.durationMs)
+                    + "  \u00B7  " : "";
+            when.setText(kind + (j.timeKnown ? date : date + "  (no date found: now is used)"));
             if (j.hasGps) {
                 String d = auto && p != null ? "  ·  " + Geo.distanceLabel(j.foundM)
                         + " from the site centre" : "";
@@ -1097,7 +1181,7 @@ public final class StampPhotosActivity extends Activity {
             } else if (p != null && prefs.getB(KEY_SITE_POS, false)) {
                 where.setText("Site position: " + Geo.decimal(p.lat, p.lon));
             } else {
-                where.setText("No location saved in this photo");
+                where.setText("No location saved in it");
             }
         }
     }
@@ -1111,13 +1195,13 @@ public final class StampPhotosActivity extends Activity {
     private void startWork() {
         for (Job j : jobs) {
             if (!j.read) {
-                Toast.makeText(this, "Still reading the photos. One moment.",
+                Toast.makeText(this, "Still reading them. One moment.",
                         Toast.LENGTH_SHORT).show();
                 return;
             }
         }
         state = STATE_WORK;
-        cancel = false;
+        cancel.set(false);
         content.removeAllViews();
         LinearLayout box = Ui.column(this);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1133,7 +1217,7 @@ public final class StampPhotosActivity extends Activity {
         workButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                cancel = true;
+                cancel.set(true);
                 workButton.setEnabled(false);
                 workButton.setText("Stopping…");
             }
@@ -1161,26 +1245,32 @@ public final class StampPhotosActivity extends Activity {
             StampRenderer.Style style, boolean sitePos) {
         Map<String, String> addresses = new HashMap<>();
         int ok = 0, failed = 0, i = 0;
-        for (; i < list.size() && !cancel; i++) {
+        for (; i < list.size() && !cancel.get(); i++) {
             final int n = i + 1;
             final int total = list.size();
             main.post(new Runnable() {
                 @Override
                 public void run() {
-                    workText.setText("Adding the stamp to photo " + n + " of " + total + "…");
+                    workText.setText("Adding the stamp to item " + n + " of " + total + "\u2026");
                     workBar.setProgress(n - 1);
                 }
             });
             Job j = list.get(i);
             Project p = chosen.get(i);
             try {
-                stampOne(j, p, options, style, sitePos, addresses);
+                if (j.item.video) {
+                    stampVideo(j, p, options, style, sitePos, addresses, n, total);
+                } else {
+                    stampOne(j, p, options, style, sitePos, addresses);
+                }
                 j.result = "Saved in " + Names.folder(p);
                 ok++;
             } catch (Exception | OutOfMemoryError e) {
+                String why = e.getMessage();
                 j.result = e instanceof OutOfMemoryError
-                        ? "Not stamped: the photo is too large for the phone's memory"
-                        : "Not stamped: the photo could not be read";
+                        ? "Not stamped: too large for the phone's memory"
+                        : j.item.video && why != null ? "Not stamped: " + why
+                        : "Not stamped: it could not be read";
                 failed++;
             }
         }
@@ -1220,6 +1310,7 @@ public final class StampPhotosActivity extends Activity {
             r.flip = ex.isFlipped();
         }
         bytes = readAll(j.item.uri);
+        final byte[] originalBytes = bytes;
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
@@ -1234,11 +1325,76 @@ public final class StampPhotosActivity extends Activity {
         r.fix = j.hasGps ? fix : null;
         r.project = p;
         r.timeMs = j.time;
-        PhotoSaver.save(getApplicationContext(), r);
+        Uri stamped = PhotoSaver.save(getApplicationContext(), r);
+        File clean = prefs.getB(Prefs.KEEP_CLEAN, true)
+                ? StampLog.keepBytes(getApplicationContext(), originalBytes, false) : null;
+        log(j, p, fix, stamped, clean);
+    }
+
+    /** Writes down what was stamped, so the stamp can be removed later. */
+    private void log(Job j, Project p, StampText.Fix fix, Uri stamped, File clean) {
+        StampLog.Entry e = new StampLog.Entry();
+        e.video = j.item.video;
+        e.stamped = stamped.toString();
+        e.clean = clean == null ? "" : clean.getAbsolutePath();
+        e.original = j.item.uri.toString();
+        e.project = p;
+        e.timeMs = j.time;
+        if (j.hasGps) e.setFix(fix);
+        StampLog.put(getApplicationContext(), e);
+    }
+
+    private void stampVideo(Job j, Project p, StampText.Options options,
+            StampRenderer.Style style, boolean sitePos, Map<String, String> addresses,
+            final int n, final int total) throws IOException {
+        StampText.Fix fix = new StampText.Fix();
+        if (j.hasGps) {
+            fix.has = true;
+            fix.lat = j.lat;
+            fix.lon = j.lon;
+        } else if (p != null && sitePos) {
+            fix.has = true;
+            fix.lat = p.lat;
+            fix.lon = p.lon;
+        }
+        if (fix.has && options.showAddress) fix.address = address(fix.lat, fix.lon, addresses);
+        VideoStamper.Spec spec = new VideoStamper.Spec();
+        spec.options = options;
+        spec.style = style;
+        spec.project = p;
+        spec.fix = fix;
+        spec.startMs = j.time;
+        File out = new File(getCacheDir(), "stamping_gallery_" + System.nanoTime() + ".mp4");
+        try {
+            VideoStamper.run(this, j.item.uri, out, spec, new VideoStamper.Progress() {
+                @Override
+                public void onProgress(int percent) {
+                    if (workText != null && state == STATE_WORK) {
+                        workText.setText("Adding the stamp to video " + n + " of " + total
+                                + "\u2026  " + percent + "%");
+                    }
+                }
+            }, cancel);
+            Uri stamped = Gallery.put(getApplicationContext(), out, true,
+                    PhotoSaver.relativePath(p), Gallery.fileName(p, j.time, true), j.time);
+            File clean = null;
+            if (prefs.getB(Prefs.KEEP_CLEAN, true)) {
+                // Read through the original, so the kept copy still has its location.
+                try (ParcelFileDescriptor fd = openPhoto(j.item.uri);
+                        InputStream in = new java.io.FileInputStream(fd.getFileDescriptor())) {
+                    clean = StampLog.keepStream(getApplicationContext(), in, true);
+                }
+            }
+            log(j, p, fix, stamped, clean);
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            out.delete();
+        }
     }
 
     private byte[] readAll(Uri uri) throws IOException {
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
+        try (ParcelFileDescriptor fd = openPhoto(uri);
+                InputStream in = new java.io.FileInputStream(fd.getFileDescriptor())) {
             if (in == null) throw new IOException("The photo could not be opened");
             ByteArrayOutputStream out = new ByteArrayOutputStream(4 * 1024 * 1024);
             byte[] buf = new byte[256 * 1024];
@@ -1271,15 +1427,16 @@ public final class StampPhotosActivity extends Activity {
         if (isFinishing() || isDestroyed()) return;
         workBar.setProgress(ok + failed);
         StringBuilder sb = new StringBuilder();
-        sb.append(ok == 1 ? "1 photo stamped." : ok + " photos stamped.");
+        sb.append(ok == 1 ? "1 item stamped." : ok + " items stamped.");
         if (failed > 0) sb.append("\n").append(failed).append(failed == 1
-                ? " photo could not be stamped." : " photos could not be stamped.");
+                ? " item could not be stamped." : " items could not be stamped.");
         if (skipped > 0) sb.append("\n").append(skipped).append(" not done (stopped).");
         sb.append("\n\nThe copies are in the gallery under DCIM/SiteStamp, in each project's "
-                + "folder. Your original photos have not been changed.");
+                + "folder. Your originals have not been changed. To take a stamp off again, use "
+                + "Remove a stamp (picture icon on the camera screen).");
         workText.setText(sb.toString());
         workButton.setEnabled(true);
-        workButton.setText(fromShare ? "Done" : "Stamp more photos");
+        workButton.setText(fromShare ? "Done" : "Stamp more");
         workButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1295,7 +1452,7 @@ public final class StampPhotosActivity extends Activity {
         if (failed > 0) {
             // Show which ones failed.
             LinearLayout box = (LinearLayout) workText.getParent();
-            TextView list = Ui.button(this, "See which photos failed", false);
+            TextView list = Ui.button(this, "See which ones failed", false);
             list.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {

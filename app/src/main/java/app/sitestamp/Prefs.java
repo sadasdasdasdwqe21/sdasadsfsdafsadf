@@ -35,6 +35,8 @@ final class Prefs {
     static final String TIMER = "timer";
     static final String FLASH = "flash";
     static final String VIDEO_MODE = "video_mode";
+    /** Keep each picture without the stamp too, so the stamp can be removed later. */
+    static final String KEEP_CLEAN = "keep_clean";
 
     // Settings from version 1.0, read once to carry the old choice over.
     private static final String OLD_POSITION = "position";

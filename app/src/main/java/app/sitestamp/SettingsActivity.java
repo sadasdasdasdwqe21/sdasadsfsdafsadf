@@ -181,6 +181,12 @@ public final class SettingsActivity extends Activity {
         toggle("Record sound with video", null, Prefs.AUDIO);
         toggle("Shutter sound", null, Prefs.SOUND);
 
+        section("Removing a stamp");
+        toggle("Keep a copy without the stamp",
+                "Lets you remove the stamp later. Videos are then recorded clean and the "
+                        + "stamp is added straight after. Uses phone storage.", Prefs.KEEP_CLEAN);
+        cleanStorageRow();
+
         section("App");
         choice("Theme", Prefs.THEME, Prefs.THEME_NAMES, Ui.THEME_DARK);
 
@@ -344,13 +350,43 @@ public final class SettingsActivity extends Activity {
         return b;
     }
 
+    private void cleanStorageRow() {
+        LinearLayout row = rowBox();
+        long[] use = StampLog.cleanUsage(this);
+        String sub = use[1] == 0 ? "None kept yet"
+                : PhotoInfo.bytes(use[0]) + " in " + use[1] + (use[1] == 1 ? " file" : " files")
+                + ". Tap to delete them.";
+        labels(row, "Copies without the stamp", sub);
+        if (use[1] == 0) return;
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new AlertDialog.Builder(SettingsActivity.this)
+                        .setTitle("Delete the copies without the stamp?")
+                        .setMessage("This frees the space, but stamps already added can then "
+                                + "only be removed where the gallery still has the photo or "
+                                + "video they were made from. Stamped pictures are not "
+                                + "touched.")
+                        .setPositiveButton("Delete", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                StampLog.deleteCleanCopies(SettingsActivity.this);
+                                build();
+                            }
+                        })
+                        .setNegativeButton("Keep", null)
+                        .show();
+            }
+        });
+    }
+
     // ---- On/off, pick-one and text rows ----
 
     private void toggle(String title, String sub, final String key) {
         LinearLayout row = rowBox();
         labels(row, title, sub);
         final Switch s = new Switch(this);
-        boolean def = Prefs.AUDIO.equals(key) || Prefs.SOUND.equals(key) || Prefs.defaultFor(key);
+        boolean def = Prefs.AUDIO.equals(key) || Prefs.KEEP_CLEAN.equals(key) || Prefs.SOUND.equals(key) || Prefs.defaultFor(key);
         s.setChecked(prefs.getB(key, def));
         s.setClickable(false);
         row.addView(s);

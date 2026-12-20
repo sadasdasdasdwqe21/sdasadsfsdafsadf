@@ -29,8 +29,21 @@ jobs:
           echo "Using preinstalled Android SDK at $ANDROID_HOME"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          set -o pipefail
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee build.log
           cp app/build/outputs/apk/debug/app-debug.apk SiteStamp.apk
+
+      - name: Save the build log where it can be read
+        if: failure()
+        run: |
+          git config user.name "build bot"
+          git config user.email "build@localhost"
+          git checkout --orphan site-camera-ci-log
+          git rm -rq --cached . || true
+          tail -n 400 build.log > failure.log || echo "no log" > failure.log
+          git add -f failure.log
+          git commit -qm "build log for ${GITHUB_SHA}"
+          git push -f origin site-camera-ci-log
 
       - uses: actions/upload-artifact@v4
         with:

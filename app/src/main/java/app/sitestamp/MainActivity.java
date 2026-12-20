@@ -40,6 +40,7 @@ import androidx.activity.ComponentActivity;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.view.PreviewView;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -49,7 +50,7 @@ import java.util.concurrent.Executors;
 
 /** The camera screen. */
 public final class MainActivity extends ComponentActivity
-        implements CameraRig.Host, LocationTracker.Listener {
+        implements CameraRig.Host, LocationTracker.Listener, VideoQueue.Listener {
 
     private static final int REQ_START = 1;
     private static final int REQ_AUDIO = 2;
@@ -101,6 +102,14 @@ public final class MainActivity extends ComponentActivity
     private int counting;
     private boolean pendingRecordAfterAudio;
     private int openedPhotoSize = -1, openedVideoQuality = -1;
+    /** The video recording mode the camera was opened with: stamp burned in, or added after. */
+    private boolean openedBurnIn = true;
+    private TextView jobLabel;
+    // What the stamp said when the current clean recording started.
+    private File recordFile;
+    private Project recordProject;
+    private StampText.Fix recordFix;
+    private long recordStart;
     private Uri lastUri;
     private String lastMime = "image/jpeg";
     private Runnable messageAction;
@@ -248,6 +257,16 @@ public final class MainActivity extends ComponentActivity
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         recLp.setMargins(m, Ui.dp(this, 58), m, m);
         stage.addView(recLabel, recLp);
+
+        jobLabel = Ui.text(this, "", 13, 0xFF1A1300, true);
+        jobLabel.setBackground(Ui.round(0xE6FFB300, Ui.dp(this, 14)));
+        jobLabel.setPadding(Ui.dp(this, 12), Ui.dp(this, 5), Ui.dp(this, 12), Ui.dp(this, 5));
+        jobLabel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams jobLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        jobLp.setMargins(m, Ui.dp(this, 100), m, m);
+        stage.addView(jobLabel, jobLp);
 
         zoomLabel = Ui.text(this, "", 15, Color.WHITE, true);
         zoomLabel.setBackground(Ui.round(0xB3000000, Ui.dp(this, 14)));
@@ -403,7 +422,7 @@ public final class MainActivity extends ComponentActivity
             @Override
             public void onClick(View v) {
                 if (rig.isRecording()) return;
-                startActivity(new Intent(MainActivity.this, StampPhotosActivity.class));
+                galleryMenu();
             }
         });
         settingsIcon.setOnClickListener(new View.OnClickListener() {
@@ -479,6 +498,26 @@ public final class MainActivity extends ComponentActivity
         });
     }
 
+    private void galleryMenu() {
+        String[] items = {"Add stamp to photos in the gallery",
+                "Add stamp to videos in the gallery", "Remove a stamp"};
+        new AlertDialog.Builder(this)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 2) {
+                            startActivity(new Intent(MainActivity.this,
+                                    RemoveStampActivity.class));
+                        } else {
+                            startActivity(new Intent(MainActivity.this,
+                                    StampPhotosActivity.class)
+                                    .putExtra(StampPhotosActivity.EXTRA_VIDEOS, which == 1));
+                        }
+                    }
+                })
+                .show();
+    }
+
     // ------------------------------------------------------------------ life cycle
 
     @Override
@@ -501,16 +540,21 @@ public final class MainActivity extends ComponentActivity
         tick.run();
         if (granted(Manifest.permission.CAMERA)) {
             boolean changed = openedPhotoSize != prefs.getI(Prefs.PHOTO_SIZE, 0)
-                    || openedVideoQuality != prefs.getI(Prefs.VIDEO_QUALITY, 0);
+                    || openedVideoQuality != prefs.getI(Prefs.VIDEO_QUALITY, 0)
+                    || openedBurnIn != burnInSetting();
             if (changed || !rig.isBound()) openCamera();
         } else {
             showCameraNeeded();
         }
+        VideoQueue.setListener(this);
+        VideoQueue.resumePending(this);
+        showJob(VideoQueue.waiting() > 0 ? "Adding the stamp to a video\u2026" : null);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        VideoQueue.setListener(null);
         handler.removeCallbacks(tick);
         cancelCountdown();
         if (rig.isRecording()) rig.stopRecording();
@@ -592,7 +636,18 @@ public final class MainActivity extends ComponentActivity
         openedVideoQuality = prefs.getI(Prefs.VIDEO_QUALITY, 0);
         rig.setFlashMode(photoFlashMode());
         rig.setDeviceRotation(surfaceFor(deviceDegrees));
-        rig.open(videoMode, front, openedPhotoSize, openedVideoQuality);
+        openedBurnIn = burnInSetting();
+        rig.open(videoMode, front, openedPhotoSize, openedVideoQuality, openedBurnIn);
+        overlay.setShowStamp(!videoMode || !openedBurnIn);
+    }
+
+    /**
+     * With "keep a copy without the stamp" on, videos are recorded clean and stamped
+     * straight after, so the stamp can be removed later. Off, the stamp is drawn into the
+     * recording itself.
+     */
+    private boolean burnInSetting() {
+        return !prefs.getB(Prefs.KEEP_CLEAN, true);
     }
 
     @Override
@@ -647,7 +702,7 @@ public final class MainActivity extends ComponentActivity
 
     private void applyMode() {
         frame.setRatio(videoMode ? 9f / 16f : 3f / 4f);
-        overlay.setShowStamp(!videoMode);
+        overlay.setShowStamp(!videoMode || !openedBurnIn);
         shutter.setMode(videoMode ? ShutterButton.VIDEO : ShutterButton.PHOTO);
         modePhoto.setTextColor(videoMode ? Ui.DIM : Ui.ACCENT_TEXT);
         modeVideo.setTextColor(videoMode ? Ui.ACCENT_TEXT : Ui.DIM);
@@ -919,6 +974,9 @@ public final class MainActivity extends ComponentActivity
                         busy = false;
                     }
                 });
+                File clean = prefs.getB(Prefs.KEEP_CLEAN, true)
+                        ? StampLog.keepCameraPhoto(getApplicationContext(), jpeg, bitmap,
+                        rotation, shotFix, time) : null;
                 PhotoSaver.Request r = new PhotoSaver.Request();
                 r.jpeg = jpeg;
                 r.bitmap = bitmap;
@@ -931,6 +989,16 @@ public final class MainActivity extends ComponentActivity
                 r.timeMs = time;
                 try {
                     final Uri uri = PhotoSaver.save(getApplicationContext(), r);
+                    if (clean != null) {
+                        StampLog.Entry e = new StampLog.Entry();
+                        e.video = false;
+                        e.stamped = uri.toString();
+                        e.clean = clean.getAbsolutePath();
+                        e.project = project;
+                        e.timeMs = time;
+                        e.setFix(shotFix);
+                        StampLog.put(getApplicationContext(), e);
+                    }
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
@@ -938,6 +1006,10 @@ public final class MainActivity extends ComponentActivity
                         }
                     });
                 } catch (Exception | OutOfMemoryError e) {
+                    if (clean != null) {
+                        //noinspection ResultOfMethodCallIgnored
+                        clean.delete();
+                    }
                     final String m = e instanceof OutOfMemoryError
                             ? "Not enough memory for this photo. Choose a smaller photo size "
                             + "in Settings."
@@ -1000,10 +1072,15 @@ public final class MainActivity extends ComponentActivity
             } catch (RuntimeException ignored) {
             }
         }
-        rig.startRecording(values, tracker.last(), prefs.getB(Prefs.AUDIO, true),
-                new CameraRig.RecordCallback() {
+        final boolean clean = !rig.isBurnIn();
+        recordFile = clean ? StampLog.newCleanFile(getApplicationContext(), true) : null;
+        recordProject = activeProject == null ? null : activeProject.copy();
+        recordFix = copy(fix);
+        recordStart = time;
+        CameraRig.RecordCallback cb = new CameraRig.RecordCallback() {
                     @Override
                     public void onStarted() {
+                        recordStart = System.currentTimeMillis();
                         shutter.setMode(ShutterButton.RECORDING);
                         recLabel.setText("●  00:00");
                         recLabel.setVisibility(View.VISIBLE);
@@ -1032,12 +1109,66 @@ public final class MainActivity extends ComponentActivity
                             } catch (RuntimeException ignored) {
                             }
                         }
-                        if (!failed && uri != null && !Uri.EMPTY.equals(uri)) {
+                        if (clean) {
+                            onCleanRecordingDone(failed);
+                        } else if (!failed && uri != null && !Uri.EMPTY.equals(uri)) {
                             onSaved(uri, "video/mp4");
                         }
                         if (message != null && !message.isEmpty()) toast(message);
                     }
-                });
+                };
+        if (clean) {
+            rig.startRecording(recordFile, tracker.last(), prefs.getB(Prefs.AUDIO, true), cb);
+        } else {
+            rig.startRecording(values, tracker.last(), prefs.getB(Prefs.AUDIO, true), cb);
+        }
+    }
+
+    /** A clean recording ended: hand it to the queue that adds the stamp. */
+    private void onCleanRecordingDone(boolean failed) {
+        File f = recordFile;
+        recordFile = null;
+        if (f == null) return;
+        if (failed || !f.isFile() || f.length() == 0) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+            return;
+        }
+        StampLog.Entry e = new StampLog.Entry();
+        e.video = true;
+        e.status = StampLog.PENDING;
+        e.clean = f.getAbsolutePath();
+        e.project = recordProject;
+        e.timeMs = recordStart;
+        e.setFix(recordFix);
+        StampLog.put(getApplicationContext(), e);
+        VideoQueue.enqueue(this, e.id);
+        showJob("Adding the stamp to the video\u2026");
+    }
+
+    private void showJob(String text) {
+        if (jobLabel == null) return;
+        if (text == null) {
+            jobLabel.setVisibility(View.GONE);
+        } else {
+            jobLabel.setText(text);
+            jobLabel.setVisibility(View.VISIBLE);
+        }
+    }
+
+    @Override
+    public void onVideoProgress(int percent, int waiting) {
+        String more = waiting > 1 ? "  (" + (waiting - 1) + " more waiting)" : "";
+        showJob("Adding the stamp to the video  " + percent + "%" + more);
+    }
+
+    @Override
+    public void onVideoDone(Uri stamped, String message, int waiting) {
+        if (stamped != null) onSaved(stamped, "video/mp4");
+        if (message != null && !message.isEmpty()) {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        }
+        showJob(waiting > 0 ? "Adding the stamp to the video\u2026" : null);
     }
 
     // ------------------------------------------------------------------ after saving

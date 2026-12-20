@@ -24,6 +24,12 @@ Tap the pill to choose the project by hand for now, for example indoors where GP
 
 This screen reads the gallery itself rather than through Android's photo picker, because the picker removes the GPS position from photos. It asks for access to photos and to the location saved in them. Photos with no position can still be stamped with a project you choose, and can optionally show that site's position.
 
+**Videos.** Record in VIDEO mode; the stamp, with a running clock, is in the video. With "Keep a copy without the stamp" on (Settings, on by default) the camera records the video clean while showing the stamp on screen, then adds the stamp straight after you stop (a yellow label shows the progress). If the app closes first, it finishes the next time the camera opens. If the stamp cannot be added, the video is saved without it in `DCIM/SiteStamp Originals/`.
+
+**Stamp videos you already have.** Picture icon > "Add stamp to videos in the gallery". Same steps as photos; the project comes from the GPS saved in each video, and the clock starts at the time the video was recorded. Uses Android's Media3 video editor on the phone. HDR videos come out in normal colour.
+
+**Remove a stamp.** Picture icon > "Remove a stamp", or Share > Remove SiteStamp from the gallery. Pick items; the version without the stamp goes back to `DCIM/SiteStamp Originals/<project>/` and the stamped one is deleted (or keep both). This works for anything stamped from version 1.3 on while "Keep a copy without the stamp" is on, because a stamp drawn into a picture cannot be wiped off the pixels; the app keeps the clean version in its own storage instead. Settings shows how much space those copies use and can delete them.
+
 **Settings** (sliders icon), with a sample picture at the top that changes as you choose:
 
 - Position: nine places (each corner, the middle of each side, and the centre), plus how far the stamp sits from the edge.
@@ -43,6 +49,8 @@ This screen reads the gallery itself rather than through Android's photo picker,
 - `StampRenderer` – draws the stamp. The same code draws it on the preview, into a photo and into each video frame.
 - `CameraRig` – the camera (CameraX). Photos are stamped after capture at full size. Video uses an overlay drawn into the camera stream before the recorder.
 - `PhotoSaver` – turns the photo upright, stamps it, saves it to the gallery with EXIF.
-- `StampPhotosActivity`, `PhotoInfo` – stamping photos already in the gallery.
+- `StampPhotosActivity`, `PhotoInfo` – stamping photos and videos already in the gallery.
+- `VideoStamper`, `VideoQueue` – burning the stamp into existing video files (Media3), and stamping camera videos after recording.
+- `StampLog`, `Gallery`, `RemoveStampActivity` – the record of stamped items with their clean copies, and removing stamps.
 - `LocationTracker` – GPS and network position, and the address lookup.
 - `MainActivity`, `ProjectsActivity`, `SettingsActivity` and the small view classes – the screens.

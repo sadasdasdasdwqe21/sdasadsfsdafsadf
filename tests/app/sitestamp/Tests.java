@@ -62,6 +62,26 @@ public final class Tests {
         ok(PhotoInfo.sampleFor(8160, 6120) == 1, "50 MP kept whole");
         ok(PhotoInfo.sampleFor(16320, 12240) == 2, "200 MP halved");
         ok(PhotoInfo.sampleFor(0, 100) == 1, "bad size");
+
+        double[] v = PhotoInfo.iso6709("-02.5164+032.9175/");
+        ok(v != null && Math.abs(v[0] + 2.5164) < 1e-9 && Math.abs(v[1] - 32.9175) < 1e-9,
+                "video position");
+        v = PhotoInfo.iso6709("+37.4219-122.0840+0012.300/");
+        ok(v != null && Math.abs(v[1] + 122.084) < 1e-9, "video position with height");
+        ok(PhotoInfo.iso6709("+00.0000+000.0000/") == null, "empty video position");
+        ok(PhotoInfo.iso6709(null) == null && PhotoInfo.iso6709("none") == null,
+                "no video position");
+        ok(PhotoInfo.videoTime("20261110T120322.000Z") == want, "video date");
+        ok(PhotoInfo.videoTime("20261110T120322") == want, "video date without the end");
+        ok(PhotoInfo.videoTime("19040101T000000.000Z") == -1, "empty video date");
+        ok(PhotoInfo.videoTime("garbage") == -1 && PhotoInfo.videoTime(null) == -1,
+                "bad video date");
+        eq(PhotoInfo.duration(45000), "0:45", "short duration");
+        eq(PhotoInfo.duration(723400), "12:03", "minutes duration");
+        eq(PhotoInfo.duration(3729000), "1:02:09", "hours duration");
+        eq(PhotoInfo.bytes(870000), "849 KB", "kilobytes");
+        eq(PhotoInfo.bytes(13000000), "12.4 MB", "megabytes");
+        eq(PhotoInfo.bytes(3300000000L), "3.1 GB", "gigabytes");
     }
 
     private static void distance() {
